@@ -7,8 +7,9 @@ const debug_enabled = builtin.mode == .debug;
 pub fn main(init: std.process.Init) !void {
     const heap_size = comptime 101;
     var arr: [heap_size]u8 = @splat(255);
-    var allocator: zalloc.StackArenaAllocator(heap_size) = .init(&arr, .{ .poison_memory = true });
-    defer allocator.deinit() catch {
+    var AllocatorBackend: zalloc.StackArenaAllocator(heap_size) = .init(&arr, .{ .poison_memory = true });
+    var allocator = AllocatorBackend.allocator();
+    defer AllocatorBackend.deinit() catch {
         @panic("Leak detected!\n");
     };
     var stdout_buffer: [1024]u8 = undefined;
@@ -17,18 +18,18 @@ pub fn main(init: std.process.Init) !void {
     var my_str = try allocator.alloc(u8, 16);
     @memcpy(my_str[0..13], "hello, world!");
     my_str[1] = 'a';
-    try allocator.printHeap(stdout);
-    const resized = allocator.resize(my_str, 2);
-    // if (resized) {
-    //     my_str.len = 32;
-    //     @memcpy(my_str, "aaaabbbbccccddddeeeeffffgggghhhh");
-    // }
+    try AllocatorBackend.printHeap(stdout);
+    const resized = allocator.resize(my_str, 32);
     if (resized) {
-        my_str.len = 2;
-        @memcpy(my_str, "no");
+        my_str.len = 32;
+        @memcpy(my_str, "aaaabbbbccccddddeeeeffffgggghhhh");
     }
-    try allocator.printHeap(stdout);
+    // if (resized) {
+    //     my_str.len = 2;
+    //     @memcpy(my_str, "no");
+    // }
+    try AllocatorBackend.printHeap(stdout);
     allocator.free(my_str);
-    try allocator.printHeap(stdout);
+    try AllocatorBackend.printHeap(stdout);
     try stdout.flush();
 }

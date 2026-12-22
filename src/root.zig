@@ -61,6 +61,7 @@ pub fn StackArenaAllocator(comptime n: usize) type {
                     .alloc = alloc,
                     .resize = resize,
                     .free = free,
+                    .remap = remap,
                 },
             };
         }
@@ -85,44 +86,50 @@ pub fn StackArenaAllocator(comptime n: usize) type {
             }
             try out_interface.print("\n", .{});
         }
-        pub fn alignTopPtr(self: *@This(), T: type) void {
+        pub fn alignTopPtr(self: *@This(), alignment: std.mem.Alignment) void {
             self.top_ptr = @ptrFromInt(
-                std.mem.alignForward(usize, @intFromPtr(self.top_ptr), @alignOf(T))
+                std.mem.alignForward(usize, @intFromPtr(self.top_ptr), alignment.toByteUnits())
             );
         }
-        pub fn alloc(self: *@This(), T: type, count: usize) ![]T {
+        pub fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+            _ = ret_addr; // unused currently.
+            var self = alignPtrCast(*@This(), ctx);
             const before_alloc = self.top_ptr;
-            self.alignTopPtr(usize);
+            self.alignTopPtr(std.mem.Alignment.fromByteUnits(@alignOf(usize)));
             const prev = self.top_ptr;
             errdefer {
                 std.debug.print("Resetting top ptr to {d}\n", .{self.index(before_alloc)});
-                self.top_ptr = before_alloc;
             }
             if (@intFromPtr(self.top_ptr) + @sizeOf(usize) > @intFromPtr(self.buffer.ptr) + self.buffer.len) {
-                return error.OutOfMemory;
+                self.top_ptr = before_alloc;
+                return null;
             }
-            self.writeSizeHeader(count * @sizeOf(T));
-            self.alignTopPtr(T);
-            if (@intFromPtr(self.top_ptr) + @sizeOf(T) * count >= @intFromPtr(self.buffer.ptr) + self.buffer.len) {
-                return error.OutOfMemory;
+            self.writeSizeHeader(len);
+            self.alignTopPtr(alignment);
+            if (@intFromPtr(self.top_ptr) + len >= @intFromPtr(self.buffer.ptr) + self.buffer.len) {
+                self.top_ptr = before_alloc;
+                return null;
             }
-            const ret_slice: []T = @as([*]T, @alignCast(@ptrCast(self.top_ptr)))[0 .. count];
+            const ret_slice: [*]u8 = @as([*]u8, @alignCast(@ptrCast(self.top_ptr)));
             self.top_ptr = @ptrFromInt(std.mem.alignForward(usize, 
-                @intFromPtr(self.top_ptr) + @sizeOf(T) * count, 
+                @intFromPtr(self.top_ptr) + len, 
                 @alignOf(usize)));
             // When trying to see from top, use top to point to the previous size header.
-            if (@intFromPtr(self.top_ptr) + count > @intFromPtr(self.buffer.ptr) + self.buffer.len - 2) {
-                return error.OutOfMemory;
+            if (@intFromPtr(self.top_ptr) + len > @intFromPtr(self.buffer.ptr) + self.buffer.len - 2) {
+                self.top_ptr = before_alloc;
+                return null;
             }
             self.writeSizeHeader(@intFromPtr(prev) - @intFromPtr(self.buffer.ptr));
             return ret_slice;
         }
-        pub fn resize(self: *@This(), ptr: anytype, new_size: usize) bool {
-            // const ptr_child_type = @typeInfo(@TypeOf(ptr)).pointer.child;
+        pub fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+            _ = ret_addr;
+            _ = alignment;
+            var self = alignPtrCast(*@This(), ctx); 
             const prev_data = self.topAllocHeaderIndex() orelse return false;
-            if (new_size <= self.topAllocSize()) {
-                if (self.isAtTop(ptr)) {
-                    const size_diff = self.topAllocSize() - new_size;
+            if (new_len <= self.topAllocSize()) {
+                if (self.isAtTop(memory)) {
+                    const size_diff = self.topAllocSize() - new_len;
                     @memset(@as([*]u8, @ptrCast(self.trueTop().?))[0..@sizeOf(usize)], 255);
                     self.top_ptr = @ptrFromInt(std.mem.alignBackward(usize, 
                         @intFromPtr(self.top_ptr) - size_diff, 
@@ -131,17 +138,25 @@ pub fn StackArenaAllocator(comptime n: usize) type {
                 }
                 return true;
             }
-            if (!self.isAtTop(ptr)) {
+            if (!self.isAtTop(memory)) {
                 return false;
             }
-            const size_diff = new_size - self.topAllocSize();
+            const size_diff = new_len - self.topAllocSize();
             if (@intFromPtr(self.top_ptr) + size_diff <= @intFromPtr(self.buffer.ptr) + self.buffer.len) {
-                sizePtrAlias(self.buffer.ptr)[self.topAllocHeaderIndex().? / @sizeOf(usize)] = new_size;
+                sizePtrAlias(self.buffer.ptr)[self.topAllocHeaderIndex().? / @sizeOf(usize)] = new_len;
                 self.top_ptr = @ptrFromInt(@intFromPtr(self.top_ptr) + size_diff - @sizeOf(usize));
                 self.writeSizeHeader(prev_data);
                 return true;
             }
             return false;
+        }
+        pub fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+            _ = ctx;
+            _ = memory;
+            _ = alignment;
+            _ = new_len;
+            _ = ret_addr;
+            return null;
         }
         pub fn create(self: *@This(), T: type) !*T {
             return @ptrCast((try self.alloc(T, 1)).ptr); 
@@ -154,14 +169,17 @@ pub fn StackArenaAllocator(comptime n: usize) type {
             );
         }
         /// The thing being freed must be on the top of the stack.
-        pub inline fn free(self: *@This(), ptr: anytype) void {
-            if (!self.isAtTop(ptr)) {
+        pub fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+            _ = alignment;
+            _ = ret_addr;
+            var self = alignPtrCast(*@This(), ctx);
+            if (!self.isAtTop(memory)) {
                 @panic("Invalid free!\n");
             } 
             const len = self.topAllocTotalSize();
             self.top_ptr = alignPtrCast(*usize, addBytes(self.buffer.ptr, self.topAllocHeaderIndex().?)); 
             if (self.options.poison_memory) {
-                const prev_ptr: @TypeOf(ptr.ptr) = subBytes(ptr.ptr, @sizeOf(usize));
+                const prev_ptr: @TypeOf(memory.ptr) = subBytes(memory.ptr, @sizeOf(usize));
                 @memset(alignPtrCast([*]u8, prev_ptr)[0..len], 255);
             }
         }

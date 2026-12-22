@@ -54,6 +54,16 @@ pub fn StackArenaAllocator(comptime n: usize) type {
                 .initial_offset = initial_offset,
             }; 
         }
+        pub fn allocator(self: *@This()) std.mem.Allocator {
+            return std.mem.Allocator{
+                .ptr = self,
+                .vtable = &.{
+                    .alloc = alloc,
+                    .resize = resize,
+                    .free = free,
+                },
+            };
+        }
         pub fn deinit(self: *@This()) !void {
             if (self.topIndex() != self.initial_offset) {
                 return error.MemoryLeak;
@@ -106,6 +116,32 @@ pub fn StackArenaAllocator(comptime n: usize) type {
             }
             self.writeSizeHeader(@intFromPtr(prev) - @intFromPtr(self.buffer.ptr));
             return ret_slice;
+        }
+        pub fn resize(self: *@This(), ptr: anytype, new_size: usize) bool {
+            // const ptr_child_type = @typeInfo(@TypeOf(ptr)).pointer.child;
+            const prev_data = self.topAllocHeaderIndex() orelse return false;
+            if (new_size <= self.topAllocSize()) {
+                if (self.isAtTop(ptr)) {
+                    const size_diff = self.topAllocSize() - new_size;
+                    @memset(@as([*]u8, @ptrCast(self.trueTop().?))[0..@sizeOf(usize)], 255);
+                    self.top_ptr = @ptrFromInt(std.mem.alignBackward(usize, 
+                        @intFromPtr(self.top_ptr) - size_diff, 
+                        @alignOf(usize)));
+                    self.writeSizeHeader(prev_data);
+                }
+                return true;
+            }
+            if (!self.isAtTop(ptr)) {
+                return false;
+            }
+            const size_diff = new_size - self.topAllocSize();
+            if (@intFromPtr(self.top_ptr) + size_diff <= @intFromPtr(self.buffer.ptr) + self.buffer.len) {
+                sizePtrAlias(self.buffer.ptr)[self.topAllocHeaderIndex().? / @sizeOf(usize)] = new_size;
+                self.top_ptr = @ptrFromInt(@intFromPtr(self.top_ptr) + size_diff - @sizeOf(usize));
+                self.writeSizeHeader(prev_data);
+                return true;
+            }
+            return false;
         }
         pub fn create(self: *@This(), T: type) !*T {
             return @ptrCast((try self.alloc(T, 1)).ptr); 

@@ -14,18 +14,21 @@ pub fn main(init: std.process.Init) !void {
     var stdout_buffer: [1024]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writer(init.io, &stdout_buffer);
     const stdout = &stdout_writer.interface;
-    var my_str = try allocator.alloc(u8, 5);
-    @memcpy(my_str, "hello");
-    try allocator.printHeap(stdout);
+    var my_str = try allocator.alloc(u8, 16);
+    @memcpy(my_str[0..13], "hello, world!");
     my_str[1] = 'a';
-    const my_str2 = try allocator.create(u64);
-    my_str2.* = 23409832409238;
     try allocator.printHeap(stdout);
-    allocator.destroy(my_str2);
+    const resized = allocator.resize(my_str, 2);
+    // if (resized) {
+    //     my_str.len = 32;
+    //     @memcpy(my_str, "aaaabbbbccccddddeeeeffffgggghhhh");
+    // }
+    if (resized) {
+        my_str.len = 2;
+        @memcpy(my_str, "no");
+    }
+    try allocator.printHeap(stdout);
     allocator.free(my_str);
-    const my_str3 = try allocator.alloc(u8, 8);
-    @memcpy(my_str3, "woahwoah");
     try allocator.printHeap(stdout);
-    allocator.free(my_str3);
     try stdout.flush();
 }

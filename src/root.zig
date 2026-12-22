@@ -38,14 +38,20 @@ pub const AllocatorOptions = struct {
 };
 
 pub fn StackArenaAllocator(comptime n: usize) type {
+    if (n == 0) {
+        @compileError("StackArenaAllocator size must be greater than 0");
+    }
     return struct {
         const size = n; 
         initial_offset: usize,
         top_ptr: *usize,
         buffer: []u8,
         options: AllocatorOptions,
-        pub fn init(buffer: *[n]u8, options: AllocatorOptions) @This() {
+        pub fn init(buffer: *[n]u8, options: AllocatorOptions) !@This() {
             const initial_offset = std.mem.alignForward(usize, @intFromPtr(buffer.ptr), @alignOf(usize)) - @intFromPtr(buffer.ptr);
+            if (initial_offset >= buffer.len) {
+                return error.InvalidInitializer;
+            }
             @memset(buffer[0..initial_offset], 255); // Kept as a sentinel.
             return .{
                 .top_ptr = alignPtrCast(*usize, addBytes(buffer.ptr, initial_offset)),

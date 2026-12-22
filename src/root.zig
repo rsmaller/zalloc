@@ -176,18 +176,20 @@ pub fn StackArenaAllocator(comptime n: usize) type {
         }
         /// The thing being freed must be on the top of the stack.
         pub fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+            _ = ctx;
+            _ = memory;
             _ = alignment;
             _ = ret_addr;
-            var self = alignPtrCast(*@This(), ctx);
-            if (!self.isAtTop(memory)) {
-                @panic("Invalid free!\n");
-            } 
-            const len = self.topAllocTotalSize();
-            self.top_ptr = alignPtrCast(*usize, addBytes(self.buffer.ptr, self.topAllocHeaderIndex().?)); 
-            if (self.options.poison_memory) {
-                const prev_ptr: @TypeOf(memory.ptr) = subBytes(memory.ptr, @sizeOf(usize));
-                @memset(alignPtrCast([*]u8, prev_ptr)[0..len], 255);
-            }
+            // var self = alignPtrCast(*@This(), ctx);
+            // if (!self.isAtTop(memory)) {
+            //     @panic("Invalid free!\n");
+            // } 
+            // const len = self.topAllocTotalSize();
+            // self.top_ptr = alignPtrCast(*usize, addBytes(self.buffer.ptr, self.topAllocHeaderIndex().?)); 
+            // if (self.options.poison_memory) {
+            //     const prev_ptr: @TypeOf(memory.ptr) = subBytes(memory.ptr, @sizeOf(usize));
+            //     @memset(alignPtrCast([*]u8, prev_ptr)[0..len], 255);
+            // }
         }
         pub inline fn destroy(self: *@This(), ptr: anytype) void {
             const ptr_child_type = @typeInfo(@TypeOf(ptr)).pointer.child;

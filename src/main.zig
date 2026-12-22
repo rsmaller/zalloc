@@ -9,7 +9,7 @@ pub fn main(init: std.process.Init) !void {
     var arr: [heap_size]u8 = @splat(255);
     const reclaim = true;
     var AllocatorBackend: zalloc.StackArenaAllocator(heap_size) = try .init(&arr, .{ .poison_memory = true });
-    var allocator = AllocatorBackend.allocator(.{.force_reclaim = reclaim});
+    var allocator = AllocatorBackend.customAllocator(.{.force_reclaim = reclaim});
     defer {
         if (AllocatorBackend.deinit() == .leak and reclaim) { 
             @panic("Leak detected!\n");

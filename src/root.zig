@@ -73,7 +73,7 @@ pub fn StackArenaAllocator(comptime n: usize) type {
             }
             return .ok;
         }
-        pub fn allocator(self: *@This(), options: APIAllocatorOptions) std.mem.Allocator {
+        pub fn customAllocator(self: *@This(), options: APIAllocatorOptions) std.mem.Allocator {
             if (options.force_reclaim) {
                 return std.mem.Allocator {
                     .ptr = self,
@@ -95,6 +95,10 @@ pub fn StackArenaAllocator(comptime n: usize) type {
                     },
                 };
             }
+        }
+        /// Returns an allocator with all the default configurations.
+        pub fn allocator(self: *@This()) std.mem.Allocator {
+            return self.customAllocator(.{});
         }
         pub fn printHeap(self: *@This(), out_interface: anytype) !void {
             try out_interface.print("Heap: ", .{});

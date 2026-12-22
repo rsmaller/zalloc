@@ -33,10 +33,16 @@ pub inline fn subBytes(ptr: anytype, bytes: usize) @TypeOf(ptr) {
         bytes
     );
 }
+
 pub const AllocatorOptions = struct {
     poison_memory: bool = false,
 };
 
+pub const APIAllocatorOptions = struct {
+    force_reclaim: bool = false,
+};
+
+/// A simple bump allocator designed to work at comptime.
 pub fn StackArenaAllocator(comptime n: usize) type {
     if (n == 0) {
         @compileError("StackArenaAllocator size must be greater than 0");
@@ -60,20 +66,34 @@ pub fn StackArenaAllocator(comptime n: usize) type {
                 .initial_offset = initial_offset,
             }; 
         }
-        pub fn allocator(self: *@This()) std.mem.Allocator {
-            return std.mem.Allocator{
-                .ptr = self,
-                .vtable = &.{
-                    .alloc = alloc,
-                    .resize = resize,
-                    .free = free,
-                    .remap = remap,
-                },
-            };
-        }
-        pub fn deinit(self: *@This()) !void {
+        /// Deinitializes the allocator and errors
+        pub fn deinit(self: *@This()) std.heap.Check {
             if (self.topIndex() != self.initial_offset) {
-                return error.MemoryLeak;
+                return .leak;
+            }
+            return .ok;
+        }
+        pub fn allocator(self: *@This(), options: APIAllocatorOptions) std.mem.Allocator {
+            if (options.force_reclaim) {
+                return std.mem.Allocator {
+                    .ptr = self,
+                    .vtable = &.{
+                        .alloc = alloc,
+                        .resize = resize,
+                        .free = stackFree,
+                        .remap = remap,
+                    },
+                };
+            } else {
+                return std.mem.Allocator {
+                    .ptr = self,
+                    .vtable = &.{
+                        .alloc = alloc,
+                        .resize = resize,
+                        .free = free,
+                        .remap = remap,
+                    },
+                };
             }
         }
         pub fn printHeap(self: *@This(), out_interface: anytype) !void {
@@ -92,11 +112,63 @@ pub fn StackArenaAllocator(comptime n: usize) type {
             }
             try out_interface.print("\n", .{});
         }
-        pub fn alignTopPtr(self: *@This(), alignment: std.mem.Alignment) void {
+
+        // Implementation functions.
+        
+        fn alignTopPtr(self: *@This(), alignment: std.mem.Alignment) void {
             self.top_ptr = @ptrFromInt(
                 std.mem.alignForward(usize, @intFromPtr(self.top_ptr), alignment.toByteUnits())
             );
         }
+        inline fn writeSizeHeader(self: *@This(), count: usize) void {
+            self.top_ptr.* = count;
+            self.top_ptr = @ptrFromInt(
+                @intFromPtr(self.top_ptr) + 
+                @sizeOf(usize)
+            );
+        }
+        inline fn topIndex(self: *const @This()) usize {
+            return self.index(self.top_ptr);
+        }
+        inline fn index(self: *const @This(), ptr: anytype) usize {
+            return @intFromPtr(ptr) - @intFromPtr(self.buffer.ptr);
+        }
+        inline fn isAtTop(self: *const @This(), ptr: anytype) bool {
+            const current = self.index(ptr.ptr);
+            if (self.topAllocHeaderIndex() == null) {
+                return false;
+            }
+            const actual = self.topAllocHeaderIndex().? + @sizeOf(usize);
+            return current == actual;
+        }
+        inline fn topAllocSize(self: *const @This()) usize {
+            if (self.topAllocHeaderIndex() == null) {
+                return 0;
+            }
+            return sizePtrAlias(addBytes(self.buffer.ptr, self.initial_offset))[self.topAllocHeaderIndex().? / @sizeOf(usize)];
+        } 
+        inline fn topAllocTotalSize(self: *const @This()) usize {
+            if (self.topAllocHeaderIndex() == null) {
+                return 0;
+            }
+            return self.topIndex() - self.topAllocHeaderIndex().?;
+        }
+        inline fn topAllocHeaderIndex(self: *const @This()) ?usize {
+            if (self.trueTop() == null) {
+                return null;
+            }
+            return self.trueTop().?.*;
+        }
+        inline fn trueTop(self: *const @This()) ?*usize {
+            const ptrint = @intFromPtr(self.top_ptr) - @sizeOf(usize);
+            if (@intFromPtr(self.buffer.ptr) > ptrint) {
+                return null;
+            }
+            return @ptrFromInt(ptrint);
+        }
+        
+        // std.mem.Allocator functions.
+        /// alloc() from std.mem.Allocator API.
         pub fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
             _ = ret_addr; // unused currently.
             var self = alignPtrCast(*@This(), ctx);
@@ -128,6 +200,7 @@ pub fn StackArenaAllocator(comptime n: usize) type {
             self.writeSizeHeader(@intFromPtr(prev) - @intFromPtr(self.buffer.ptr));
             return ret_slice;
         }
+        /// resize() from std.mem.Allocator API.
         pub fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
             _ = ret_addr;
             _ = alignment;
@@ -149,13 +222,40 @@ pub fn StackArenaAllocator(comptime n: usize) type {
             }
             const size_diff = new_len - self.topAllocSize();
             if (@intFromPtr(self.top_ptr) + size_diff <= @intFromPtr(self.buffer.ptr) + self.buffer.len) {
-                sizePtrAlias(self.buffer.ptr)[self.topAllocHeaderIndex().? / @sizeOf(usize)] = new_len;
+                sizePtrAlias(addBytes(self.buffer.ptr, self.initial_offset))[self.topAllocHeaderIndex().? / @sizeOf(usize)] = new_len;
                 self.top_ptr = @ptrFromInt(@intFromPtr(self.top_ptr) + size_diff - @sizeOf(usize));
                 self.writeSizeHeader(prev_data);
                 return true;
             }
             return false;
         }
+        /// free() from std.mem.Allocator API.
+        /// In this implementation, this function is a no-op.
+        pub fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+            _ = ctx;
+            _ = memory;
+            _ = alignment;
+            _ = ret_addr;
+        }
+        /// free() from std.mem.Allocator API.
+        /// This implementation will try to reclaim memory, but since this allocator is a stack-based bump 
+        /// allocator, the most recent non-freed item must be freed or a panic will occur.
+        pub fn stackFree(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+            _ = alignment;
+            _ = ret_addr;
+            var self = alignPtrCast(*@This(), ctx);
+            if (!self.isAtTop(memory)) {
+                @panic("Invalid free!\n");
+            } 
+            const len = self.topAllocTotalSize();
+            self.top_ptr = alignPtrCast(*usize, addBytes(self.buffer.ptr, self.topAllocHeaderIndex().?)); 
+            if (self.options.poison_memory) {
+                const prev_ptr: @TypeOf(memory.ptr) = subBytes(memory.ptr, @sizeOf(usize));
+                @memset(alignPtrCast([*]u8, prev_ptr)[0..len], 255);
+            }
+        }
+        /// remap() from std.mem.Allocator API.
+        /// In this implementation, this function is a no-op and always returns null.
         pub fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
             _ = ctx;
             _ = memory;
@@ -164,77 +264,5 @@ pub fn StackArenaAllocator(comptime n: usize) type {
             _ = ret_addr;
             return null;
         }
-        pub fn create(self: *@This(), T: type) !*T {
-            return @ptrCast((try self.alloc(T, 1)).ptr); 
-        }
-        pub inline fn writeSizeHeader(self: *@This(), count: usize) void {
-            self.top_ptr.* = count;
-            self.top_ptr = @ptrFromInt(
-                @intFromPtr(self.top_ptr) + 
-                @sizeOf(usize)
-            );
-        }
-        /// The thing being freed must be on the top of the stack.
-        pub fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
-            _ = ctx;
-            _ = memory;
-            _ = alignment;
-            _ = ret_addr;
-            // var self = alignPtrCast(*@This(), ctx);
-            // if (!self.isAtTop(memory)) {
-            //     @panic("Invalid free!\n");
-            // } 
-            // const len = self.topAllocTotalSize();
-            // self.top_ptr = alignPtrCast(*usize, addBytes(self.buffer.ptr, self.topAllocHeaderIndex().?)); 
-            // if (self.options.poison_memory) {
-            //     const prev_ptr: @TypeOf(memory.ptr) = subBytes(memory.ptr, @sizeOf(usize));
-            //     @memset(alignPtrCast([*]u8, prev_ptr)[0..len], 255);
-            // }
-        }
-        pub inline fn destroy(self: *@This(), ptr: anytype) void {
-            const ptr_child_type = @typeInfo(@TypeOf(ptr)).pointer.child;
-            const slice = @as([*]ptr_child_type, @ptrCast(ptr))[0..1];
-            self.free(slice);
-        }
-        pub inline fn topIndex(self: *const @This()) usize {
-            return self.index(self.top_ptr);
-        }
-        pub inline fn index(self: *const @This(), ptr: anytype) usize {
-            return @intFromPtr(ptr) - @intFromPtr(self.buffer.ptr);
-        }
-        pub inline fn isAtTop(self: *const @This(), ptr: anytype) bool {
-            const current = self.index(ptr.ptr);
-            if (self.topAllocHeaderIndex() == null) {
-                return false;
-            }
-            const actual = self.topAllocHeaderIndex().? + @sizeOf(usize);
-            return current == actual;
-        }
-        pub inline fn topAllocSize(self: *const @This()) usize {
-            if (self.topAllocHeaderIndex() == null) {
-                return 0;
-            }
-            return sizePtrAlias(self.buffer.ptr)[self.topAllocHeaderIndex().? / @sizeOf(usize)];
-        } 
-        pub inline fn topAllocTotalSize(self: *const @This()) usize {
-            if (self.topAllocHeaderIndex() == null) {
-                return 0;
-            }
-            return self.topIndex() - self.topAllocHeaderIndex().?;
-        }
-        pub inline fn topAllocHeaderIndex(self: *const @This()) ?usize {
-            if (self.trueTop() == null) {
-                return null;
-            }
-            return self.trueTop().?.*;
-        }
-        pub inline fn trueTop(self: *const @This()) ?*usize {
-            const ptrint = @intFromPtr(self.top_ptr) - @sizeOf(usize);
-            if (@intFromPtr(self.buffer.ptr) > ptrint) {
-                return null;
-            }
-            return @ptrFromInt(ptrint);
-        }
-        
     };
 }

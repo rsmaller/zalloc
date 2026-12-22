@@ -7,11 +7,14 @@ const debug_enabled = builtin.mode == .debug;
 pub fn main(init: std.process.Init) !void {
     const heap_size = comptime 101;
     var arr: [heap_size]u8 = @splat(255);
-    var AllocatorBackend: zalloc.StackArenaAllocator(heap_size) = .init(&arr, .{ .poison_memory = true });
-    var allocator = AllocatorBackend.allocator();
-    defer AllocatorBackend.deinit() catch {
-        @panic("Leak detected!\n");
-    };
+    const reclaim = true;
+    var AllocatorBackend: zalloc.StackArenaAllocator(heap_size) = try .init(&arr, .{ .poison_memory = true });
+    var allocator = AllocatorBackend.allocator(.{.force_reclaim = reclaim});
+    defer {
+        if (AllocatorBackend.deinit() == .leak and reclaim) { 
+            @panic("Leak detected!\n");
+        }
+    }
     var stdout_buffer: [1024]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writer(init.io, &stdout_buffer);
     const stdout = &stdout_writer.interface;

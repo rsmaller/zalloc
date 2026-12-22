@@ -107,6 +107,9 @@ pub fn StackArenaAllocator(comptime n: usize) type {
             self.writeSizeHeader(@intFromPtr(prev) - @intFromPtr(self.buffer.ptr));
             return ret_slice;
         }
+        pub fn create(self: *@This(), T: type) !*T {
+            return @ptrCast((try self.alloc(T, 1)).ptr); 
+        }
         pub inline fn writeSizeHeader(self: *@This(), count: usize) void {
             self.top_ptr.* = count;
             self.top_ptr = @ptrFromInt(
@@ -125,6 +128,11 @@ pub fn StackArenaAllocator(comptime n: usize) type {
                 const prev_ptr: @TypeOf(ptr.ptr) = subBytes(ptr.ptr, @sizeOf(usize));
                 @memset(alignPtrCast([*]u8, prev_ptr)[0..len], 255);
             }
+        }
+        pub inline fn destroy(self: *@This(), ptr: anytype) void {
+            const ptr_child_type = @typeInfo(@TypeOf(ptr)).pointer.child;
+            const slice = @as([*]ptr_child_type, @ptrCast(ptr))[0..1];
+            self.free(slice);
         }
         pub inline fn topIndex(self: *const @This()) usize {
             return self.index(self.top_ptr);

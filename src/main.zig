@@ -18,10 +18,10 @@ pub fn main(init: std.process.Init) !void {
     @memcpy(my_str, "hello");
     try allocator.printHeap(stdout);
     my_str[1] = 'a';
-    const my_str2 = try allocator.alloc(u32, 2);
-    @memcpy(my_str2, &[2]u32{123456, 7891011});
+    const my_str2 = try allocator.create(u64);
+    my_str2.* = 23409832409238;
     try allocator.printHeap(stdout);
-    allocator.free(my_str2);
+    allocator.destroy(my_str2);
     allocator.free(my_str);
     const my_str3 = try allocator.alloc(u8, 8);
     @memcpy(my_str3, "woahwoah");

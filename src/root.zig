@@ -189,7 +189,8 @@ pub fn StackArenaAllocator(comptime n: usize) type {
                 self.top_index = before_alloc;
                 return null;
             }
-            const next_byte = std.mem.alignForward(usize, self.top_byte(), alignment.toByteUnits());
+            const next_byte = std.mem.alignForward(usize, @alignOf(@typeInfo(@TypeOf(self.buffer.ptr)).pointer.child) + self.top_byte(), alignment.toByteUnits()) 
+                - @alignOf(@typeInfo(@TypeOf(self.buffer.ptr)).pointer.child);
             const ret_slice: [*]u8 = alignPtrCast([*]u8, self.buffer.ptr[next_byte..next_byte + len]);
             self.top_index = std.mem.alignForward(usize, 
                 next_byte + len, 

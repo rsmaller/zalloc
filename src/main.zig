@@ -10,9 +10,9 @@ pub fn main(init: std.process.Init) !void {
     //     @compileLog(zalloc.comptimePtrToInt(&heap_size));
     // }
     const heap_size = comptime 1024;
-    var arr: [heap_size]u8 align(@alignOf(usize)) = @splat(255);
+    var arr: [heap_size]u8 align(32) = @splat(255);
     const reclaim = true;
-    var AllocatorBackend: zalloc.StackArenaAllocator(heap_size) = try .init(&arr, .{ .poison_memory = true, .force_reclaim = reclaim });
+    var AllocatorBackend: zalloc.StackArenaAllocator(heap_size, 32) = try .init(&arr, .{ .poison_memory = true, .force_reclaim = reclaim });
     var allocator = AllocatorBackend.allocator();
     defer {
         if (AllocatorBackend.deinit() == .leak and reclaim) { 

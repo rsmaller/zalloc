@@ -22,22 +22,23 @@ pub fn main(init: std.process.Init) !void {
     var stdout_buffer: [1024]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writer(init.io, &stdout_buffer);
     const stdout = &stdout_writer.interface;
-    var my_str = try allocator.alloc(u8, 16);
+    var my_str = try allocator.alloc(u8, 17);
     @memcpy(my_str[0..13], "hello, world!");
     my_str[1] = 'a';
     try AllocatorBackend.printHeap(stdout);
-    //const resized = allocator.resize(my_str, 32);
-    const my_str2 = try allocator.alloc(u8, 8);
-    // if (resized) {
-    //     my_str.len = 32;
-    //     @memcpy(my_str, "aaaabbbbccccddddeeeeffffgggghhhh");
-    // }
+    const resize_len = 47;
+    const resized = allocator.resize(my_str, resize_len);
+    //const my_str2 = (try allocator.allocBytesAligned(std.mem.Alignment.fromByteUnits(@alignOf(u8)), 8, 0))[0..8];
+    if (resized) {
+        my_str.len = resize_len;
+        @memset(my_str[0..my_str.len], 'a');
+    }
     // if (resized) {
     //     my_str.len = 2;
     //     @memcpy(my_str, "no");
     // }
     try AllocatorBackend.printHeap(stdout);
-    allocator.free(my_str2);
+    // allocator.free(my_str2);
     allocator.free(my_str);
     try AllocatorBackend.printHeap(stdout);
     try stdout.flush();

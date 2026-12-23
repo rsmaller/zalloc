@@ -170,10 +170,10 @@ pub fn StackArenaAllocator(comptime n: usize) type {
         /// and that itself points to the most recent 
         /// allocation's footer, or the size of the allocation.
         inline fn topAllocHeader(self: *@This()) ?*usize {
-            const ptrindex = self.top_index - 1;
             if (self.top_index == 0) {
                 return null;
             }
+            const ptrindex = self.top_index - 1;
             return &sizePtrAlias(self.buffer.ptr)[ptrindex];
         }
         
@@ -227,8 +227,8 @@ pub fn StackArenaAllocator(comptime n: usize) type {
             }
             const size_diff = new_len - self.topAllocSize();
             if (self.top_byte() + size_diff <= self.buffer.len) {
-                sizePtrAlias(self.buffer.ptr)[self.topAllocFooterIndex().? / @sizeOf(usize)] = new_len;
-                self.top_index = std.mem.alignForward(usize, self.top_byte() + size_diff - @sizeOf(usize), @alignOf(usize)) / @sizeOf(usize);
+                sizePtrAlias(self.buffer.ptr)[self.topAllocFooterIndex().?] = new_len;
+                self.top_index = std.mem.alignForward(usize, self.top_byte() + size_diff - @sizeOf(usize) * 2, @alignOf(usize)) / @alignOf(usize);
                 self.writeSizeFooter(prev_data);
                 return true;
             }

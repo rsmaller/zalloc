@@ -14,31 +14,32 @@ pub inline fn sizePtrAlias(ptr: anytype) [*]usize {
 }
 
 /// Abbreviation from casting another pointer to a type which requires alignment changes.
-pub inline fn alignPtrCast(T: type, ptr: anytype) T {
+pub inline fn alignPtrCast(comptime T: type, ptr: anytype) T {
     return @as(T, @alignCast(@ptrCast(ptr)));
 }
 
-/// Does pointer arithmetic on a pointer type and returns the result.
-pub inline fn addBytes(ptr: anytype, bytes: usize) @TypeOf(ptr) {
-    return @ptrFromInt(
-        @intFromPtr(ptr) +
-        bytes
-    );
+/// Abbreviation from casting another pointer to a type which requires alignment changes.
+pub inline fn comptimeAlignPtrCast(comptime T: type, comptime ptr: anytype) T {
+    return @as(T, @alignCast(@ptrCast(ptr)));
 }
 
-/// Does pointer arithmetic on a pointer type and returns the result.
-pub inline fn subBytes(ptr: anytype, bytes: usize) @TypeOf(ptr) {
-    return @ptrFromInt(
-        @intFromPtr(ptr) - 
-        bytes
-    );
+pub inline fn addOffsets(ptr: anytype, offset: usize) @TypeOf(ptr) {
+    return @alignCast(ptr + offset);
+}
+
+pub inline fn subOffsets(ptr: anytype, offset: usize) @TypeOf(ptr) {
+    return @alignCast(ptr - offset);
 }
 
 pub const AllocatorOptions = struct {
+    /// Freed memory will be filled with binary zeroes if the 
+    /// allocation is reclaimed when this value is true.
     poison_memory: bool = false,
-};
-
-pub const APIAllocatorOptions = struct {
+    /// This value determines whether the free() function exposed 
+    /// to the std.mem.Allocator API will be forced to attempt to 
+    /// reclaim memory or not. If it is, the free() function will 
+    /// fail if the allocation being freed is not on top of the 
+    /// allocation stack.
     force_reclaim: bool = false,
 };
 
@@ -49,32 +50,32 @@ pub fn StackArenaAllocator(comptime n: usize) type {
     }
     return struct {
         const size = n; 
-        initial_offset: usize,
-        top_ptr: *usize,
-        buffer: []u8,
+        /// An 8-byte offsetted current index into the buffer.
+        top_index: usize,
+        buffer: *align(@alignOf(usize)) [n]u8,
         options: AllocatorOptions,
-        pub fn init(buffer: *[n]u8, options: AllocatorOptions) !@This() {
-            const initial_offset = std.mem.alignForward(usize, @intFromPtr(buffer.ptr), @alignOf(usize)) - @intFromPtr(buffer.ptr);
-            if (initial_offset >= buffer.len) {
-                return error.InvalidInitializer;
-            }
-            @memset(buffer[0..initial_offset], 255); // Kept as a sentinel.
+        pub fn init(buffer: *align(@alignOf(usize)) [n]u8, options: AllocatorOptions) !@This() {
             return .{
-                .top_ptr = alignPtrCast(*usize, addBytes(buffer.ptr, initial_offset)),
+                .top_index = 0,
                 .buffer = buffer[0..n],
                 .options = options,
-                .initial_offset = initial_offset,
             }; 
+        }
+        pub fn top_ptr(self: *@This()) [*]usize {
+            return alignPtrCast([*]usize, self.buffer.ptr) + self.top_index;
+        }
+        pub fn top_byte(self: *@This()) usize {
+            return self.top_index * @sizeOf(usize);
         }
         /// Deinitializes the allocator and errors
         pub fn deinit(self: *@This()) std.heap.Check {
-            if (self.topIndex() != self.initial_offset) {
+            if (self.top_index != 0) {
                 return .leak;
             }
             return .ok;
         }
-        pub fn customAllocator(self: *@This(), options: APIAllocatorOptions) std.mem.Allocator {
-            if (options.force_reclaim) {
+        pub fn allocator(self: *@This()) std.mem.Allocator {
+            if (self.options.force_reclaim) {
                 return std.mem.Allocator {
                     .ptr = self,
                     .vtable = &.{
@@ -96,10 +97,6 @@ pub fn StackArenaAllocator(comptime n: usize) type {
                 };
             }
         }
-        /// Returns an allocator with all the default configurations.
-        pub fn allocator(self: *@This()) std.mem.Allocator {
-            return self.customAllocator(.{});
-        }
         pub fn printHeap(self: *@This(), out_interface: anytype) !void {
             try out_interface.print("Heap: ", .{});
             for (self.buffer, 0..) |byte, i| {
@@ -120,55 +117,64 @@ pub fn StackArenaAllocator(comptime n: usize) type {
         // Implementation functions.
         
         fn alignTopPtr(self: *@This(), alignment: std.mem.Alignment) void {
-            self.top_ptr = @ptrFromInt(
-                std.mem.alignForward(usize, @intFromPtr(self.top_ptr), alignment.toByteUnits())
-            );
+            const align_add = if (alignment.toByteUnits() > @alignOf(usize)) (alignment.toByteUnits() - @alignOf(usize)) / @alignOf(usize)
+                else 0;
+            self.top_index += align_add;
         }
-        inline fn writeSizeHeader(self: *@This(), count: usize) void {
-            self.top_ptr.* = count;
-            self.top_ptr = @ptrFromInt(
-                @intFromPtr(self.top_ptr) + 
-                @sizeOf(usize)
-            );
+
+        inline fn writeSizeFooter(self: *@This(), count: usize) void {
+            self.top_ptr()[0] = count;
+            self.top_index += 1;
         }
-        inline fn topIndex(self: *const @This()) usize {
-            return self.index(self.top_ptr);
-        }
-        inline fn index(self: *const @This(), ptr: anytype) usize {
-            return @intFromPtr(ptr) - @intFromPtr(self.buffer.ptr);
-        }
-        inline fn isAtTop(self: *const @This(), ptr: anytype) bool {
-            const current = self.index(ptr.ptr);
-            if (self.topAllocHeaderIndex() == null) {
+
+        inline fn isAtTop(self: *@This(), ptr: anytype) bool {
+            const test_ptr = self.buffer.ptr + self.topAllocFooterIndex().? * @sizeOf(usize) + @sizeOf(usize);
+            if (ptr.ptr == test_ptr) {
+                return true;
+            } else {
+                std.debug.print("\nptr is {*} and test is {*}\n", .{ptr.ptr, test_ptr});
+                std.debug.print("buf ptr is {*} and top alloc index is {d}\n", .{self.buffer.ptr, self.topAllocFooterIndex().?});
                 return false;
             }
-            const actual = self.topAllocHeaderIndex().? + @sizeOf(usize);
-            return current == actual;
         }
-        inline fn topAllocSize(self: *const @This()) usize {
-            if (self.topAllocHeaderIndex() == null) {
+
+        /// Returns the most recent allocation's size, excluding
+        /// the header and footer.
+        inline fn topAllocSize(self: *@This()) usize {
+            if (self.topAllocFooterIndex() == null) {
                 return 0;
             }
-            return sizePtrAlias(addBytes(self.buffer.ptr, self.initial_offset))[self.topAllocHeaderIndex().? / @sizeOf(usize)];
+            return sizePtrAlias(self.buffer.ptr)[self.topAllocFooterIndex().?];
         } 
-        inline fn topAllocTotalSize(self: *const @This()) usize {
-            if (self.topAllocHeaderIndex() == null) {
+
+        /// Grabs the size of the most recent allocation, including 
+        /// the header and footer.
+        inline fn topAllocTotalSize(self: *@This()) usize {
+            if (self.topAllocFooterIndex() == null) {
                 return 0;
             }
-            return self.topIndex() - self.topAllocHeaderIndex().?;
+            return self.top_byte() - self.topAllocFooterIndex().?;
         }
-        inline fn topAllocHeaderIndex(self: *const @This()) ?usize {
-            if (self.trueTop() == null) {
+
+        /// Grabs the usize-aligned (therefore, use this with a [*]usize;
+        /// DO NOT use this on a [*]u8) pointer to the most recent allocation's
+        /// footer.
+        inline fn topAllocFooterIndex(self: *@This()) ?usize {
+            if (self.topAllocHeader() == null) {
                 return null;
             }
-            return self.trueTop().?.*;
+            return self.topAllocHeader().?.*;
         }
-        inline fn trueTop(self: *const @This()) ?*usize {
-            const ptrint = @intFromPtr(self.top_ptr) - @sizeOf(usize);
-            if (@intFromPtr(self.buffer.ptr) > ptrint) {
+
+        /// Grabs the pointer to the header of the entire heap 
+        /// and that itself points to the most recent 
+        /// allocation's footer, or the size of the allocation.
+        inline fn topAllocHeader(self: *@This()) ?*usize {
+            const ptrindex = self.top_index - 1;
+            if (self.top_index == 0) {
                 return null;
             }
-            return @ptrFromInt(ptrint);
+            return &sizePtrAlias(self.buffer.ptr)[ptrindex];
         }
         
         // std.mem.Allocator functions.
@@ -176,48 +182,43 @@ pub fn StackArenaAllocator(comptime n: usize) type {
         pub fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
             _ = ret_addr; // unused currently.
             var self = alignPtrCast(*@This(), ctx);
-            const before_alloc = self.top_ptr;
-            self.alignTopPtr(std.mem.Alignment.fromByteUnits(@alignOf(usize)));
-            const prev = self.top_ptr;
-            errdefer {
-                std.debug.print("Resetting top ptr to {d}\n", .{self.index(before_alloc)});
-            }
-            if (@intFromPtr(self.top_ptr) + @sizeOf(usize) > @intFromPtr(self.buffer.ptr) + self.buffer.len) {
-                self.top_ptr = before_alloc;
+            const before_alloc = self.top_index;
+            if (self.top_byte() + @sizeOf(usize) > self.buffer.len) {
                 return null;
             }
-            self.writeSizeHeader(len);
+            self.writeSizeFooter(len);
             self.alignTopPtr(alignment);
-            if (@intFromPtr(self.top_ptr) + len >= @intFromPtr(self.buffer.ptr) + self.buffer.len) {
-                self.top_ptr = before_alloc;
+            if (self.top_byte() + len >= self.buffer.len) {
+                self.top_index = before_alloc;
                 return null;
             }
-            const ret_slice: [*]u8 = @as([*]u8, @alignCast(@ptrCast(self.top_ptr)));
-            self.top_ptr = @ptrFromInt(std.mem.alignForward(usize, 
-                @intFromPtr(self.top_ptr) + len, 
-                @alignOf(usize)));
+            const ret_slice: [*]u8 = alignPtrCast([*]u8, self.buffer.ptr[self.top_byte()..self.top_byte() + len]);
+            self.top_index = std.mem.alignForward(usize, 
+                self.top_byte() + len, 
+                @alignOf(usize)) / @alignOf(usize);
             // When trying to see from top, use top to point to the previous size header.
-            if (@intFromPtr(self.top_ptr) + len > @intFromPtr(self.buffer.ptr) + self.buffer.len - 2) {
-                self.top_ptr = before_alloc;
+            if (self.top_byte() + len > self.buffer.len - 2) {
+                self.top_index = before_alloc;
                 return null;
             }
-            self.writeSizeHeader(@intFromPtr(prev) - @intFromPtr(self.buffer.ptr));
+            self.writeSizeFooter(before_alloc);
             return ret_slice;
         }
+
         /// resize() from std.mem.Allocator API.
         pub fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
             _ = ret_addr;
             _ = alignment;
             var self = alignPtrCast(*@This(), ctx); 
-            const prev_data = self.topAllocHeaderIndex() orelse return false;
+            const prev_data = self.topAllocFooterIndex() orelse return false;
             if (new_len <= self.topAllocSize()) {
                 if (self.isAtTop(memory)) {
                     const size_diff = self.topAllocSize() - new_len;
-                    @memset(@as([*]u8, @ptrCast(self.trueTop().?))[0..@sizeOf(usize)], 255);
-                    self.top_ptr = @ptrFromInt(std.mem.alignBackward(usize, 
-                        @intFromPtr(self.top_ptr) - size_diff, 
-                        @alignOf(usize)));
-                    self.writeSizeHeader(prev_data);
+                    @memset(@as([*]u8, @ptrCast(self.topAllocHeader().?))[0..@sizeOf(usize)], 255);
+                    self.top_index = std.mem.alignBackward(usize, 
+                        self.top_index - size_diff, 
+                        @alignOf(usize));
+                    self.writeSizeFooter(prev_data);
                 }
                 return true;
             }
@@ -225,14 +226,15 @@ pub fn StackArenaAllocator(comptime n: usize) type {
                 return false;
             }
             const size_diff = new_len - self.topAllocSize();
-            if (@intFromPtr(self.top_ptr) + size_diff <= @intFromPtr(self.buffer.ptr) + self.buffer.len) {
-                sizePtrAlias(addBytes(self.buffer.ptr, self.initial_offset))[self.topAllocHeaderIndex().? / @sizeOf(usize)] = new_len;
-                self.top_ptr = @ptrFromInt(@intFromPtr(self.top_ptr) + size_diff - @sizeOf(usize));
-                self.writeSizeHeader(prev_data);
+            if (self.top_byte() + size_diff <= self.buffer.len) {
+                sizePtrAlias(self.buffer.ptr)[self.topAllocFooterIndex().? / @sizeOf(usize)] = new_len;
+                self.top_index = std.mem.alignForward(usize, self.top_byte() + size_diff - @sizeOf(usize), @alignOf(usize)) / @sizeOf(usize);
+                self.writeSizeFooter(prev_data);
                 return true;
             }
             return false;
         }
+
         /// free() from std.mem.Allocator API.
         /// In this implementation, this function is a no-op.
         pub fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
@@ -241,6 +243,7 @@ pub fn StackArenaAllocator(comptime n: usize) type {
             _ = alignment;
             _ = ret_addr;
         }
+
         /// free() from std.mem.Allocator API.
         /// This implementation will try to reclaim memory, but since this allocator is a stack-based bump 
         /// allocator, the most recent non-freed item must be freed or a panic will occur.
@@ -252,12 +255,12 @@ pub fn StackArenaAllocator(comptime n: usize) type {
                 @panic("Invalid free!\n");
             } 
             const len = self.topAllocTotalSize();
-            self.top_ptr = alignPtrCast(*usize, addBytes(self.buffer.ptr, self.topAllocHeaderIndex().?)); 
-            if (self.options.poison_memory) {
-                const prev_ptr: @TypeOf(memory.ptr) = subBytes(memory.ptr, @sizeOf(usize));
+            self.top_index = self.topAllocFooterIndex().?; 
+            if (self.options.poison_memory) { const prev_ptr: @TypeOf(memory.ptr) = alignPtrCast([*]u8, subOffsets(alignPtrCast([*]usize, memory.ptr), 1));
                 @memset(alignPtrCast([*]u8, prev_ptr)[0..len], 255);
             }
         }
+
         /// remap() from std.mem.Allocator API.
         /// In this implementation, this function is a no-op and always returns null.
         pub fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {

@@ -207,29 +207,32 @@ pub fn StackArenaAllocator(comptime n: usize) type {
         pub fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
             _ = ret_addr;
             _ = alignment;
-            var self = alignPtrCast(*@This(), ctx); 
-            const prev_data = self.topAllocFooterIndex() orelse return false;
-            if (new_len <= self.topAllocSize()) {
-                if (self.isAtTop(memory)) {
-                    const size_diff = self.topAllocSize() - new_len;
-                    @memset(@as([*]u8, @ptrCast(self.topAllocHeader().?))[0..@sizeOf(usize)], 255);
-                    self.top_index = std.mem.alignBackward(usize, 
-                        self.top_index - size_diff, 
-                        @alignOf(usize));
-                    self.writeSizeFooter(prev_data);
-                }
-                return true;
-            }
-            if (!self.isAtTop(memory)) {
-                return false;
-            }
-            const size_diff = new_len - self.topAllocSize();
-            if (self.top_byte() + size_diff <= self.buffer.len) {
-                sizePtrAlias(self.buffer.ptr)[self.topAllocFooterIndex().?] = new_len;
-                self.top_index = std.mem.alignForward(usize, self.top_byte() + size_diff - @sizeOf(usize) * 2, @alignOf(usize)) / @alignOf(usize);
-                self.writeSizeFooter(prev_data);
-                return true;
-            }
+            _ = ctx;
+            _ = memory;
+            _ = new_len;
+            // var self = alignPtrCast(*@This(), ctx); 
+            // const prev_data = self.topAllocFooterIndex() orelse return false;
+            // if (new_len <= self.topAllocSize()) {
+            //     if (self.isAtTop(memory)) {
+            //         const size_diff = self.topAllocSize() - new_len;
+            //         @memset(@as([*]u8, @ptrCast(self.topAllocHeader().?))[0..@sizeOf(usize)], 255);
+            //         self.top_index = std.mem.alignBackward(usize, 
+            //             self.top_index - size_diff, 
+            //             @alignOf(usize));
+            //         self.writeSizeFooter(prev_data);
+            //     }
+            //     return true;
+            // }
+            // if (!self.isAtTop(memory)) {
+            //     return false;
+            // }
+            // const size_diff = new_len - self.topAllocSize();
+            // if (self.top_byte() + size_diff <= self.buffer.len) {
+            //     sizePtrAlias(self.buffer.ptr)[self.topAllocFooterIndex().?] = new_len;
+            //     self.top_index = std.mem.alignForward(usize, self.top_byte() + size_diff - @sizeOf(usize) * 2, @alignOf(usize)) / @alignOf(usize);
+            //     self.writeSizeFooter(prev_data);
+            //     return true;
+            // }
             return false;
         }
 

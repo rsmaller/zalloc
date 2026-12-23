@@ -57,7 +57,7 @@ pub fn StackArenaAllocator(comptime n: usize) type {
         pub fn init(buffer: *align(@alignOf(usize)) [n]u8, options: AllocatorOptions) !@This() {
             return .{
                 .top_index = 0,
-                .buffer = buffer[0..n],
+                .buffer = buffer,
                 .options = options,
             }; 
         }
@@ -185,21 +185,15 @@ pub fn StackArenaAllocator(comptime n: usize) type {
                 return null;
             }
             self.writeSizeFooter(len);
-            if (self.top_byte() + len >= self.buffer.len) {
+            const next_byte = std.mem.alignForward(usize, @intFromPtr(self.buffer.ptr) + self.top_byte(), alignment.toByteUnits()) - @intFromPtr(self.buffer.ptr);
+            if (next_byte + len > self.buffer.len) {
                 self.top_index = before_alloc;
                 return null;
             }
-            const next_byte = std.mem.alignForward(usize, @alignOf(@typeInfo(@TypeOf(self.buffer.ptr)).pointer.child) + self.top_byte(), alignment.toByteUnits()) 
-                - @alignOf(@typeInfo(@TypeOf(self.buffer.ptr)).pointer.child);
             const ret_slice: [*]u8 = alignPtrCast([*]u8, self.buffer.ptr[next_byte..next_byte + len]);
             self.top_index = std.mem.alignForward(usize, 
                 next_byte + len, 
                 @alignOf(usize)) / @alignOf(usize);
-            // When trying to see from top, use top to point to the previous size header.
-            if (self.top_byte() + len > self.buffer.len - 2) {
-                self.top_index = before_alloc;
-                return null;
-            }
             self.writeSizeFooter(before_alloc);
             return ret_slice;
         }

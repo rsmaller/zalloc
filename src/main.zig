@@ -3,9 +3,16 @@ const std = @import("std");
 const zalloc = @import("zalloc");
 const builtin = @import("builtin");
 const debug_enabled = builtin.mode == .debug;
+const serialize = zalloc.serializer.serialize;
+const SerializedStruct = zalloc.serializer.SerializedStruct;
+
+const MyType = struct {
+    a: i32,
+    b: i32,
+};
 
 pub fn main(init: std.process.Init) !void {
-    comptime var my_str_runtime: [17]u8 = undefined;
+    comptime var my_str_runtime: SerializedStruct(MyType) = undefined;
     comptime {
         const heap_size = 1024;
         const max_align = 32;
@@ -13,14 +20,13 @@ pub fn main(init: std.process.Init) !void {
         const reclaim = true;
         var AllocatorBackend: zalloc.StackArenaAllocator(heap_size, max_align) = try .init(&arr, .{ .poison_memory = true, .force_reclaim = reclaim });
         var allocator = AllocatorBackend.allocator();
-        var my_str = try allocator.alloc(u8, 17);
-        @memcpy(my_str[0..13], "hello, world!");
-        my_str[1] = 'a';
-        my_str_runtime = zalloc.comptimeExport(u8, my_str);
+        const my_struct = try allocator.create(SerializedStruct(MyType));
+        my_struct.* = serialize(MyType{ .a = 1, .b = 2 });
+        my_str_runtime = my_struct.*;
     }
     var stdout_buffer: [1024]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writer(init.io, &stdout_buffer);
     const stdout = &stdout_writer.interface;
-    try stdout.print("Testing comptime allocated string: {s}\n", .{my_str_runtime});
+    try stdout.print("Testing comptime allocated string: {any}\n", .{my_str_runtime});
     try stdout.flush();
 }

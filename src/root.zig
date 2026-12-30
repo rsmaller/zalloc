@@ -1,4 +1,5 @@
 const std = @import("std");
+pub const serializer = @import("serializer.zig");
 
 /// Exports an allocation from the comptime memory space to runtime available memory space by serializing it into an array.
 pub fn comptimeExport(comptime T: type, comptime allocation: []T) [allocation.len]T {
@@ -9,25 +10,25 @@ pub fn comptimeExport(comptime T: type, comptime allocation: []T) [allocation.le
     return res;
 }
 
-pub inline fn sizePtrAlias(ptr: anytype) [*]usize {
+inline fn sizePtrAlias(ptr: anytype) [*]usize {
     return alignPtrCast([*]usize, ptr);
 }
 
 /// Abbreviation from casting another pointer to a type which requires alignment changes.
-pub inline fn alignPtrCast(comptime T: type, ptr: anytype) T {
+inline fn alignPtrCast(comptime T: type, ptr: anytype) T {
     return @as(T, @alignCast(@ptrCast(ptr)));
 }
 
 /// Abbreviation from casting another pointer to a type which requires alignment changes.
-pub inline fn comptimeAlignPtrCast(comptime T: type, comptime ptr: anytype) T {
+inline fn comptimeAlignPtrCast(comptime T: type, comptime ptr: anytype) T {
     return @as(T, @alignCast(@ptrCast(ptr)));
 }
 
-pub inline fn addOffsets(ptr: anytype, offset: usize) @TypeOf(ptr) {
+inline fn addOffsets(ptr: anytype, offset: usize) @TypeOf(ptr) {
     return @alignCast(ptr + offset);
 }
 
-pub inline fn subOffsets(ptr: anytype, offset: usize) @TypeOf(ptr) {
+inline fn subOffsets(ptr: anytype, offset: usize) @TypeOf(ptr) {
     return @alignCast(ptr - offset);
 }
 
